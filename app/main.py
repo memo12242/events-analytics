@@ -50,7 +50,6 @@ class EventReportsRequest(BaseModel):
 @app.post("/collect")
 async def collect(request: EventReportsRequest):
     inserted = 0
-    duplicates = 0
 
     async with get_async_conn() as conn:
         for report in request.reports:
@@ -60,30 +59,28 @@ async def collect(request: EventReportsRequest):
                 default=str,
             )
 
-            try:
-                await conn.execute(
-                    """
-                    INSERT INTO raw_reports (
-                        app,
-                        report_id,
-                        date_bucket,
-                        payload
-                    )
-                    VALUES ($1, $2, $3, $4::jsonb)
-                    """,
-                    report.meta.app,
-                    report.meta.report_id,
-                    report.meta.date_bucket,
-                    payload_json,
+            await conn.execute(
+                """
+                INSERT INTO raw_reports (
+                    app,
+                    report_id,
+                    date_bucket,
+                    payload
                 )
-                inserted += 1
-
-            except UniqueViolationError:
-                # 冪等：再送・二重送信は無視
-                duplicates += 1
-
+                VALUES ($1, $2, $3, $4::jsonb)
+                ON CONFLICT (app, report_id)
+                DO UPDATE SET
+                    date_bucket = EXCLUDED.date_bucket,
+                    payload = EXCLUDED.payload,
+                    received_at = now();
+                """,
+                report.meta.app,
+                report.meta.report_id,
+                report.meta.date_bucket,
+                payload_json,
+            )
+            inserted += 1
     return {
         "status": "ok",
         "inserted": inserted,
-        "duplicates": duplicates,
     }

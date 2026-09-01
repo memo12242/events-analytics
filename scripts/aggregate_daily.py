@@ -221,7 +221,7 @@ def main() -> None:
     parser.add_argument(
         "--days",
         type=int,
-        default=14,
+        default=30,
         help="--start/--end 未指定時に、直近何日分を集計するか。デフォルト14日。",
     )
     parser.add_argument(
