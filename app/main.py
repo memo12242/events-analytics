@@ -25,6 +25,7 @@ else:
 
 class Meta(BaseModel):
     report_id: UUID
+    revision: int = Field(default=0, ge=0)
     app: str = Field(min_length=1)
     language: str = Field(min_length=2, max_length=8)
     country: str = Field(min_length=2, max_length=2)
@@ -32,6 +33,8 @@ class Meta(BaseModel):
     os: Literal["iOS", "iPadOS", "macOS"]
     os_major: int = Field(ge=0)
     os_minor: int = Field(ge=0)
+    os_patch: int | None = Field(default=None, ge=0)
+    device_model: str | None = None
     app_major: int = Field(ge=0)
     app_minor: int = Field(ge=0)
     app_patch: int = Field(ge=0)
@@ -49,7 +52,7 @@ class EventReportsRequest(BaseModel):
 
 @app.post("/collect")
 async def collect(request: EventReportsRequest):
-    inserted = 0
+    accepted = 0
 
     async with get_async_conn() as conn:
         for report in request.reports:
@@ -59,7 +62,7 @@ async def collect(request: EventReportsRequest):
                 default=str,
             )
 
-            await conn.execute(
+            result = await conn.fetchrow(
                 """
                 INSERT INTO raw_reports (
                     app,
@@ -67,20 +70,42 @@ async def collect(request: EventReportsRequest):
                     date_bucket,
                     payload
                 )
-                VALUES ($1, $2, $3, $4::jsonb)
+                SELECT $1, $2, $3, $4::jsonb
+                WHERE $3 >= CURRENT_DATE - $5::INTEGER
+
                 ON CONFLICT (app, report_id)
                 DO UPDATE SET
                     date_bucket = EXCLUDED.date_bucket,
                     payload = EXCLUDED.payload,
-                    received_at = now();
+                    received_at = now()
+
+                WHERE
+                    EXCLUDED.date_bucket >= CURRENT_DATE - $5::INTEGER
+                    AND
+                    COALESCE(
+                        (raw_reports.payload #>> '{meta,revision}')::BIGINT,
+                        0
+                    )
+                    <
+                    COALESCE(
+                        (EXCLUDED.payload #>> '{meta,revision}')::BIGINT,
+                        0
+                )
+
+                RETURNING report_id;
                 """,
                 report.meta.app,
                 report.meta.report_id,
                 report.meta.date_bucket,
                 payload_json,
+                settings.analytics_retention_days,
             )
-            inserted += 1
+
+            if result is not None:
+                accepted += 1
+
     return {
         "status": "ok",
-        "inserted": inserted,
+        "accepted": accepted,
+        "received": len(request.reports),
     }

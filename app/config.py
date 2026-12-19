@@ -1,5 +1,6 @@
 from pydantic_settings import BaseSettings
-from urllib.parse import quote_plus 
+from urllib.parse import quote_plus
+
 
 class Settings(BaseSettings):
     env: str
@@ -10,6 +11,8 @@ class Settings(BaseSettings):
     db_port: int
     db_name: str
 
+    analytics_retention_days: int = 60
+
     @property
     def db_dsn(self) -> str:
         password_encoded = quote_plus(self.db_password)
@@ -17,5 +20,6 @@ class Settings(BaseSettings):
 
     class Config:
         env_file = "../.env"
+
 
 settings = Settings()
