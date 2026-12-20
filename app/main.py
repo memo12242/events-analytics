@@ -77,7 +77,7 @@ async def collect(request: EventReportsRequest):
                 DO UPDATE SET
                     date_bucket = EXCLUDED.date_bucket,
                     payload = EXCLUDED.payload,
-                    received_at = now()
+                    update_count = raw_reports.update_count + 1
 
                 WHERE
                     EXCLUDED.date_bucket >= CURRENT_DATE - $5::INTEGER
