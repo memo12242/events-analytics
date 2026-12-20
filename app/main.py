@@ -29,6 +29,7 @@ class Meta(BaseModel):
     app: str = Field(min_length=1)
     language: str = Field(min_length=2, max_length=8)
     country: str = Field(min_length=2, max_length=2)
+    timezone: str | None = Field(default=None, min_length=1, max_length=64)
     date_bucket: date
     os: Literal["iOS", "iPadOS", "macOS"]
     os_major: int = Field(ge=0)
