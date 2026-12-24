@@ -1,6 +1,7 @@
 
 import sys
 from pathlib import Path
+from datetime import timedelta
 
 sys.path.insert(
     0,
@@ -24,6 +25,7 @@ AGGREGATION_DAYS = max(
     settings.analytics_retention_days - 1,
 )
 
+# payload.metaから取得するDimension
 DIMENSIONS = (
     "country",
     "language",
@@ -36,6 +38,8 @@ DIMENSIONS = (
     "app_major",
     "app_minor",
     "app_patch",
+    "app_version",
+    "os_version",
 )
 
 
@@ -60,6 +64,7 @@ logging.basicConfig(
 
 logger = logging.getLogger(__name__)
 
+
 # ============================================================
 # SQL
 # ============================================================
@@ -75,6 +80,7 @@ logger = logging.getLogger(__name__)
 # view_camera      -> view
 # error_camera     -> error
 
+
 ACTION_CTE = """
     SELECT
         r.id AS report_pk,
@@ -82,6 +88,7 @@ ACTION_CTE = """
         r.app,
         a.name,
         a.action_count,
+
         CASE
             WHEN a.name LIKE 'view\\_%' ESCAPE '\\'
                 THEN 'view'
@@ -89,16 +96,20 @@ ACTION_CTE = """
                 THEN 'error'
             ELSE 'event'
         END AS category
+
     FROM raw_reports r
+
     CROSS JOIN LATERAL (
         SELECT
             item->>'name' AS name,
+
             SUM(
                 COALESCE(
                     (item->>'count')::bigint,
                     0
                 )
             ) AS action_count
+
         FROM jsonb_array_elements(
             CASE
                 WHEN jsonb_typeof(r.payload->'events') = 'array'
@@ -106,11 +117,96 @@ ACTION_CTE = """
                 ELSE '[]'::jsonb
             END
         ) AS item
-        WHERE
-            item->>'name' IS NOT NULL
+
+        WHERE item->>'name' IS NOT NULL
+
         GROUP BY item->>'name'
     ) a
+
     WHERE r.date_bucket = $1
+"""
+
+
+# ============================================================
+# Dimension SQL
+# ============================================================
+
+# Rawのmetaから取得するDimensionに加えて、
+# app_major/minor/patch、os_major/minor/patchから
+# app_version、os_versionを生成する。
+
+
+REPORT_DIMENSIONS_CTE = """
+    SELECT
+        r.id AS report_pk,
+        r.date_bucket,
+        r.app,
+        d.key AS dimension,
+        d.value #>> '{}' AS dimension_value
+
+    FROM raw_reports r
+
+    CROSS JOIN LATERAL jsonb_each(
+        CASE
+            WHEN jsonb_typeof(r.payload->'meta') = 'object'
+                THEN r.payload->'meta'
+            ELSE '{}'::jsonb
+        END
+    ) AS d
+
+    WHERE
+        r.date_bucket = $1
+        AND d.key = ANY($2::text[])
+        AND d.key NOT IN ('app_version', 'os_version')
+        AND d.value <> 'null'::jsonb
+
+    UNION ALL
+
+    SELECT
+        r.id AS report_pk,
+        r.date_bucket,
+        r.app,
+        'app_version' AS dimension,
+
+        CONCAT(
+            r.payload->'meta'->>'app_major',
+            '.',
+            r.payload->'meta'->>'app_minor',
+            '.',
+            r.payload->'meta'->>'app_patch'
+        ) AS dimension_value
+
+    FROM raw_reports r
+
+    WHERE
+        r.date_bucket = $1
+        AND r.payload->'meta'->>'app_major' IS NOT NULL
+        AND r.payload->'meta'->>'app_minor' IS NOT NULL
+        AND r.payload->'meta'->>'app_patch' IS NOT NULL
+
+    UNION ALL
+
+    SELECT
+        r.id AS report_pk,
+        r.date_bucket,
+        r.app,
+        'os_version' AS dimension,
+
+        CONCAT(
+            r.payload->'meta'->>'os_major',
+            '.',
+            r.payload->'meta'->>'os_minor',
+            '.',
+            r.payload->'meta'->>'os_patch'
+        ) AS dimension_value
+
+    FROM raw_reports r
+
+    WHERE
+        r.date_bucket = $1
+        AND r.payload->'meta'->>'os_major' IS NOT NULL
+        AND r.payload->'meta'->>'os_minor' IS NOT NULL
+        AND r.payload->'meta'->>'os_patch' IS NOT NULL
 """
 
 
@@ -186,7 +282,9 @@ INSERT_APP_STATS = """
                     ELSE '[]'::jsonb
                 END
             ) AS item
+
             WHERE item->>'name' IS NOT NULL
+
         ) a ON TRUE
 
         WHERE r.date_bucket = $1
@@ -217,9 +315,11 @@ INSERT_APP_STATS = """
         SUM(foreground_count),
         SUM(event_count),
         SUM(view_count),
+
         COUNT(*) FILTER (
             WHERE error_count > 0
         ),
+
         SUM(error_count)
 
     FROM report_actions
@@ -232,7 +332,11 @@ INSERT_APP_STATS = """
 # 2. daily_dimension_stats
 # ------------------------------------------------------------
 
-INSERT_DIMENSION_STATS = """
+INSERT_DIMENSION_STATS = f"""
+    WITH dimensions AS (
+        {REPORT_DIMENSIONS_CTE}
+    )
+
     INSERT INTO daily_dimension_stats (
         date_bucket,
         app,
@@ -242,32 +346,19 @@ INSERT_DIMENSION_STATS = """
     )
 
     SELECT
-        r.date_bucket,
-        r.app,
-        d.key,
-        d.value #>> '{}',
-        COUNT(DISTINCT r.id)
+        date_bucket,
+        app,
+        dimension,
+        dimension_value,
+        COUNT(DISTINCT report_pk)
 
-    FROM raw_reports r
-
-    CROSS JOIN LATERAL jsonb_each(
-        CASE
-            WHEN jsonb_typeof(r.payload->'meta') = 'object'
-                THEN r.payload->'meta'
-            ELSE '{}'::jsonb
-        END
-    ) AS d
-
-    WHERE
-        r.date_bucket = $1
-        AND d.key = ANY($2::text[])
-        AND d.value <> 'null'::jsonb
+    FROM dimensions
 
     GROUP BY
-        r.date_bucket,
-        r.app,
-        d.key,
-        d.value #>> '{}'
+        date_bucket,
+        app,
+        dimension,
+        dimension_value
 """
 
 
@@ -317,27 +408,7 @@ INSERT_DIMENSION_ACTION_STATS = f"""
     ),
 
     dimensions AS (
-        SELECT
-            r.id AS report_pk,
-            r.date_bucket,
-            r.app,
-            d.key AS dimension,
-            d.value #>> '{{}}' AS dimension_value
-
-        FROM raw_reports r
-
-        CROSS JOIN LATERAL jsonb_each(
-            CASE
-                WHEN jsonb_typeof(r.payload->'meta') = 'object'
-                    THEN r.payload->'meta'
-                ELSE '{{}}'::jsonb
-            END
-        ) AS d
-
-        WHERE
-            r.date_bucket = $1
-            AND d.key = ANY($2::text[])
-            AND d.value <> 'null'::jsonb
+        {REPORT_DIMENSIONS_CTE}
     )
 
     INSERT INTO daily_dimension_action_stats (
@@ -472,9 +543,7 @@ async def aggregate_reports():
             failed_count = 0
 
             for offset in range(AGGREGATION_DAYS):
-                date_bucket = today - __import__(
-                    "datetime"
-                ).timedelta(days=offset)
+                date_bucket = today - timedelta(days=offset)
 
                 try:
                     await aggregate_date(
