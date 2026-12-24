@@ -12,12 +12,20 @@ import logging
 from deps import init_asyncpg_pool, close_asyncpg_pool, get_async_conn
 from config import settings
 
+BASE_DIR = Path(__file__).resolve().parent.parent
+LOG_DIR = BASE_DIR / "logs"
+
+LOG_DIR.mkdir(parents=True, exist_ok=True)
+
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
     handlers=[
-        logging.FileHandler("cleanup_reports.log"),
+        logging.FileHandler(
+            LOG_DIR / "cleanup_reports.log",
+            encoding="utf-8",
+        ),
         logging.StreamHandler(),
     ],
 )
