@@ -51,6 +51,12 @@ DIMENSIONS = (
 # device_modelの内部識別子は既存Dimensionにそのまま保存し、
 # device_nameとして人間向けの製品名を別Dimensionで追加する。
 IPHONE_MODELS = {
+    # iPhone 18
+    "iPhone19,4": "iPhone Duo",
+    "iPhone19,2": "iPhone 18 Pro",
+    "iPhone19,3": "iPhone 18 Pro Max",
+    "iPhone19,7": "iPhone 18 Pro Max",
+
     # iPhone 17
     "iPhone18,1": "iPhone 17 Pro",
     "iPhone18,2": "iPhone 17 Pro Max",
