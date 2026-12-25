@@ -9,6 +9,7 @@ sys.path.insert(
 )
 
 import asyncio
+import json
 import logging
 
 from deps import init_asyncpg_pool, close_asyncpg_pool, get_async_conn
@@ -40,6 +41,110 @@ DIMENSIONS = (
     "app_patch",
     "app_version",
     "os_version",
+)
+
+
+# ============================================================
+# Device Model Mapping
+# ============================================================
+
+# device_modelの内部識別子は既存Dimensionにそのまま保存し、
+# device_nameとして人間向けの製品名を別Dimensionで追加する。
+IPHONE_MODELS = {
+    # iPhone 17
+    "iPhone18,1": "iPhone 17 Pro",
+    "iPhone18,2": "iPhone 17 Pro Max",
+    "iPhone18,3": "iPhone 17",
+    "iPhone18,4": "iPhone Air",
+
+    # iPhone 16
+    "iPhone17,1": "iPhone 16 Pro",
+    "iPhone17,2": "iPhone 16 Pro Max",
+    "iPhone17,3": "iPhone 16",
+    "iPhone17,4": "iPhone 16 Plus",
+    "iPhone17,5": "iPhone 16e",
+
+    # iPhone 15
+    "iPhone16,1": "iPhone 15 Pro",
+    "iPhone16,2": "iPhone 15 Pro Max",
+    "iPhone15,4": "iPhone 15",
+    "iPhone15,5": "iPhone 15 Plus",
+
+    # iPhone 14
+    "iPhone15,2": "iPhone 14 Pro",
+    "iPhone15,3": "iPhone 14 Pro Max",
+    "iPhone14,7": "iPhone 14",
+    "iPhone14,8": "iPhone 14 Plus",
+    "iPhone14,6": "iPhone SE (第3世代)",
+
+    # iPhone 13
+    "iPhone14,2": "iPhone 13 Pro",
+    "iPhone14,3": "iPhone 13 Pro Max",
+    "iPhone14,4": "iPhone 13 mini",
+    "iPhone14,5": "iPhone 13",
+
+    # iPhone 12
+    "iPhone13,1": "iPhone 12 mini",
+    "iPhone13,2": "iPhone 12",
+    "iPhone13,3": "iPhone 12 Pro",
+    "iPhone13,4": "iPhone 12 Pro Max",
+    "iPhone12,8": "iPhone SE (第2世代)",
+
+    # iPhone 11
+    "iPhone12,1": "iPhone 11",
+    "iPhone12,3": "iPhone 11 Pro",
+    "iPhone12,5": "iPhone 11 Pro Max",
+
+    # iPhone XS / XR
+    "iPhone11,2": "iPhone XS",
+    "iPhone11,4": "iPhone XS Max",
+    "iPhone11,6": "iPhone XS Max",
+    "iPhone11,8": "iPhone XR",
+
+    # iPhone X / 8
+    "iPhone10,1": "iPhone 8",
+    "iPhone10,4": "iPhone 8",
+    "iPhone10,2": "iPhone 8 Plus",
+    "iPhone10,5": "iPhone 8 Plus",
+    "iPhone10,3": "iPhone X",
+    "iPhone10,6": "iPhone X",
+
+    # iPhone 7
+    "iPhone9,1": "iPhone 7",
+    "iPhone9,3": "iPhone 7",
+    "iPhone9,2": "iPhone 7 Plus",
+    "iPhone9,4": "iPhone 7 Plus",
+
+    # iPhone SE (第1世代) / 6s
+    "iPhone8,4": "iPhone SE (第1世代)",
+    "iPhone8,1": "iPhone 6s",
+    "iPhone8,2": "iPhone 6s Plus",
+
+    # iPhone 6
+    "iPhone7,2": "iPhone 6",
+    "iPhone7,1": "iPhone 6 Plus",
+
+    # iPhone 5s / 5c / 5
+    "iPhone6,1": "iPhone 5s",
+    "iPhone6,2": "iPhone 5s",
+    "iPhone5,3": "iPhone 5c",
+    "iPhone5,4": "iPhone 5c",
+    "iPhone5,1": "iPhone 5",
+    "iPhone5,2": "iPhone 5",
+
+    # iPhone 4 / 3GS / 3G / 初代
+    "iPhone4,1": "iPhone 4s",
+    "iPhone3,1": "iPhone 4",
+    "iPhone3,2": "iPhone 4",
+    "iPhone3,3": "iPhone 4",
+    "iPhone2,1": "iPhone 3GS",
+    "iPhone1,2": "iPhone 3G",
+    "iPhone1,1": "iPhone",
+}
+
+IPHONE_MODELS_JSON = json.dumps(
+    IPHONE_MODELS,
+    ensure_ascii=False,
 )
 
 
@@ -207,6 +312,26 @@ REPORT_DIMENSIONS_CTE = """
         AND r.payload->'meta'->>'os_major' IS NOT NULL
         AND r.payload->'meta'->>'os_minor' IS NOT NULL
         AND r.payload->'meta'->>'os_patch' IS NOT NULL
+
+    UNION ALL
+
+    -- device_modelは従来どおり保持し、製品名をdevice_nameとして追加する。
+    SELECT
+        r.id AS report_pk,
+        r.date_bucket,
+        r.app,
+        'device_name' AS dimension,
+
+        COALESCE(
+            $3::jsonb ->> (r.payload->'meta'->>'device_model'),
+            r.payload->'meta'->>'device_model'
+        ) AS dimension_value
+
+    FROM raw_reports r
+
+    WHERE
+        r.date_bucket = $1
+        AND r.payload->'meta'->>'device_model' IS NOT NULL
 """
 
 
@@ -503,6 +628,7 @@ async def aggregate_date(conn, date_bucket):
             INSERT_DIMENSION_STATS,
             date_bucket,
             list(DIMENSIONS),
+            IPHONE_MODELS_JSON,
         )
 
         # 3. Event / View / Error
@@ -516,6 +642,7 @@ async def aggregate_date(conn, date_bucket):
             INSERT_DIMENSION_ACTION_STATS,
             date_bucket,
             list(DIMENSIONS),
+            IPHONE_MODELS_JSON,
         )
 
 
