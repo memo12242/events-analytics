@@ -62,6 +62,7 @@ IPHONE_MODELS = {
     "iPhone18,2": "iPhone 17 Pro Max",
     "iPhone18,3": "iPhone 17",
     "iPhone18,4": "iPhone Air",
+    "iPhone18,5": "iPhone 17e",
 
     # iPhone 16
     "iPhone17,1": "iPhone 16 Pro",
@@ -244,7 +245,7 @@ ACTION_CTE = """
 
 # Rawのmetaから取得するDimensionに加えて、
 # app_major/minor/patch、os_major/minor/patchから
-# app_version、os_versionを生成する。
+# app_version、os_versionを生成する。os_versionにはOS名も含める。
 
 
 REPORT_DIMENSIONS_CTE = """
@@ -304,6 +305,8 @@ REPORT_DIMENSIONS_CTE = """
         'os_version' AS dimension,
 
         CONCAT(
+            r.payload->'meta'->>'os',
+            ' ',
             r.payload->'meta'->>'os_major',
             '.',
             r.payload->'meta'->>'os_minor',
@@ -315,6 +318,7 @@ REPORT_DIMENSIONS_CTE = """
 
     WHERE
         r.date_bucket = $1
+        AND r.payload->'meta'->>'os' IS NOT NULL
         AND r.payload->'meta'->>'os_major' IS NOT NULL
         AND r.payload->'meta'->>'os_minor' IS NOT NULL
         AND r.payload->'meta'->>'os_patch' IS NOT NULL
